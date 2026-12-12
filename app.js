@@ -290,6 +290,29 @@
     if (!t) return '';
     return t.split(' ').filter(Boolean).sort().join('|');
   }
+  // 会改变商品身份的「系列词」：商品名里有、订单名里没有（或反之）就不自动匹配，
+  // 避免「儿童蛋」被判给不带儿童的同规格商品。
+  const NAME_TOKENS = ['儿童', '婴儿', '宝宝', '孕妇', '老年', '减胆固醇', '低胆固醇'];
+  function nameTokens(text) {
+    const t = String(text == null ? '' : text).toLowerCase();
+    return NAME_TOKENS.filter(k => t.includes(k));
+  }
+  function tokenConflict(product, rowName) {
+    const pt = nameTokens(product && product.name);
+    const rt = nameTokens(rowName);
+    const missing = pt.filter(k => rt.indexOf(k) < 0);
+    const extra = rt.filter(k => pt.indexOf(k) < 0);
+    return { missing, extra, bad: missing.length > 0 || extra.length > 0 };
+  }
+  // 名称很像、规格相同、但系列词不同的商品：手工核对时要重点看这一组。
+  function confusableSiblings(product) {
+    if (!product) return [];
+    const key = specKey(product.spec), mine = nameTokens(product.name).join('|');
+    return state.products.filter(x => x && x.id !== product.id
+      && specKey(x.spec) === key
+      && nameTokens(x.name).join('|') !== mine
+      && diceSim(norm(x.name), norm(product.name)) >= 0.55);
+  }
   function matchProducts(row){
     const bc=normCode(row.barcode)||(isBarcodeLike(row.sourceSku)?normCode(row.sourceSku):'');
     if(bc){const hits=state.products.filter(p=>normCode(p.barcode)===bc);if(hits.length===1)return{product:hits[0],via:'barcode'};if(hits.length>1)return{candidates:hits,via:'barcode'};}
@@ -312,6 +335,8 @@
       const pName=norm(p.name);
       if(!pName)continue;
       if(specKey(row.sourceSpec)!==specKey(p.spec))continue;
+      // 系列词不一致（订单写「儿童」而商品不是，或反过来）直接不参与自动匹配。
+      if(tokenConflict(p,row.productName).bad)continue;
       let score=0;
       if(pName===rowName)score=100;
       else if(pName.includes(rowName)||rowName.includes(pName))score=85;
@@ -321,15 +346,9 @@
     if(!scored.length)return{};
     scored.sort((a,b)=>b.score-a.score);
     const top=scored[0].score;
-    let best=scored.filter(x=>x.score===top).map(x=>x.p);
-    if(best.length>1){
-      const diff=p=>Math.abs(String(p.name||'').length-String(row.productName||'').length);
-      const min=Math.min(...best.map(diff));
-      const tight=best.filter(p=>diff(p)===min);
-      if(tight.length===1)return{product:tight[0],via:'name'};
-      best=tight;
-    }
-    return best.length===1?{product:best[0],via:'name'}:{candidates:best,via:'name'};
+    // 分差很小就不再“猜一个”，交给人工确认。
+    const near=scored.filter(x=>top-x.score<=6).map(x=>x.p);
+    return near.length>1?{candidates:near,via:'name'}:{product:scored[0].p,via:'name'};
   }
   function findProducts(row){
     const m=matchProducts(row);
@@ -355,6 +374,10 @@
     const product=products.length===1?products[0]:null;
     if(product&&!sById(product.supplierId))issues.push('供应商已失效');
     if(product&&!String(product.supplierSku||'').trim())issues.push('缺少供应商商品编码');
+    // 名称里的「N 枚」和商品规格不一致时拦一下：多半是拿错了包装规格。
+    const nameCount=(String(row.productName||'').match(/(\d+)\s*枚/)||[])[1];
+    const specCount=(String(product&&product.spec||'').match(/(\d+)\s*枚/)||[])[1];
+    if(product&&nameCount&&specCount&&nameCount!==specCount)issues.push(`名称里是 ${nameCount} 枚，商品规格是 ${specCount} 枚，请核对`);
     if(issues.length)return {key:product?'invalid':'unmatched',label:product?'字段待完善':products.length>1?'映射冲突':'待确认映射',type:'warning',issues,product};
     return {key:'ready',label:'匹配完成',type:'success',issues:[],product};
   }
@@ -601,7 +624,7 @@
     return slice.length ? `${(() => { const hb=hiddenBatches(); if(!hb.length) return ''; const n=hb.reduce((a,x)=>a+x.n,0); return `<div class="alert info batch-hint">${icon('file')}<span>还有 <strong>${hb.length}</strong> 个历史批次（<strong>${n}</strong> 条订单）不在本次范围里，所以看不到。</span><button type="button" class="btn secondary small" id="load-all-batches">全部显示</button></div>`; })()}<div class="table-wrap"><table class="data-table"><thead><tr><th>序号</th><th>供应商名称</th><th>订单号</th><th>订单商品名称</th><th>商品名称</th><th>69码</th><th>数量</th><th>收件人</th><th>电话</th><th>详细地址</th><th>物流公司</th><th>快递单号</th><th>导出</th><th>状态</th><th class="sticky-action">操作</th></tr></thead><tbody>${slice.map((r, i) => {
       const s = status(r), p = s.product, c = suggestion(r);
       const supplier = p ? (sById(p.supplierId)?.name || '') : '';
-      return `<tr class="${s.key === 'excluded' ? 'row-excluded' : ''}"><td class="numeric">${offset + i + 1}</td><td>${cell(supplier)}</td><td class="mono">${cell(r.orderNo)}<small>${esc(r.customer)} · ${esc(r.sourceSheet)} 第 ${r.sourceRow} 行</small></td><td class="product-cell"><span class="name-wrap">${esc(r.productName || '未填写')}</span><small>${esc(r.sourceSpec || r.sourceSku || '')}</small></td><td class="product-cell">${p ? `<span class="name-wrap">${esc(p.name)}</span>` : `<span class="muted">未匹配</span>${c ? `<small class="name-wrap">建议：${esc(c.name)}</small>` : ''}`}</td><td class="mono">${cell(p ? p.barcode : '')}</td><td class="numeric">${esc(r.quantity)}</td><td>${cell(r.recipient)}</td><td class="mono">${cell(r.phone)}</td><td><span class="addr" title="${esc(r.address || '')}">${cell(shortText(r.address, 12))}</span></td><td>${cell(r.carrier)}</td><td class="mono">${cell(r.trackingNo)}</td><td>${exportBadge(r)}</td><td>${badge(s)}</td><td class="sticky-action"><button class="text-link" data-edit-order="${esc(r.id)}">${s.key === 'ready' ? '查看 / 编辑' : '处理'}</button> <button class="text-link danger" data-del-order="${esc(r.id)}">删除</button></td></tr>`;
+      return `<tr class="${s.key === 'excluded' ? 'row-excluded' : ''}"><td class="numeric">${offset + i + 1}</td><td>${cell(supplier)}</td><td class="mono">${cell(r.orderNo)}<small>${esc(r.customer)} · ${esc(r.sourceSheet)} 第 ${r.sourceRow} 行</small></td><td class="product-cell"><span class="name-wrap">${esc(r.productName || '未填写')}</span><small>${esc(r.sourceSpec || r.sourceSku || '')}</small></td><td class="product-cell">${p ? `<span class="name-wrap">${esc(p.name)}</span><small>${esc(p.spec || '')}${p.supplierSku ? ' · ' + esc(p.supplierSku) : ''}</small>` : `<span class="muted">未匹配</span>${c ? `<small class="name-wrap">建议：${esc(c.name)}</small>` : ''}`}</td><td class="mono">${cell(p ? p.barcode : '')}</td><td class="numeric">${esc(r.quantity)}</td><td>${cell(r.recipient)}</td><td class="mono">${cell(r.phone)}</td><td><span class="addr" title="${esc(r.address || '')}">${cell(shortText(r.address, 12))}</span></td><td>${cell(r.carrier)}</td><td class="mono">${cell(r.trackingNo)}</td><td>${exportBadge(r)}</td><td>${badge(s)}</td><td class="sticky-action"><button class="text-link" data-edit-order="${esc(r.id)}">${s.key === 'ready' ? '查看 / 编辑' : '处理'}</button> <button class="text-link danger" data-del-order="${esc(r.id)}">删除</button></td></tr>`;
     }).join('')}</tbody></table></div>${pagination(rows.length)}` : `<div class="empty-state">${icon('file')}<h3>${activeRows().length ? (dateFilter==='all' ? '没有符合条件的明细' : '该日期没有上传订单') : '本次还没有订单'}</h3><p>${activeRows().length ? (dateFilter==='all' ? '尝试调整筛选条件或搜索内容。' : '日期筛选只按上传当天匹配，切换到「全部」或其他日期查看。') : '导入新订单，或在“选择本次批次 / 历史”中勾选历史批次。'}</p></div>`;
   }
   async function exportUnifiedOrders() {
@@ -1976,8 +1999,14 @@
     else if(independent)delete row.duplicateOf;
     else{const other=state.orders.find(r=>r.id!==row.id&&!r.excluded&&duplicateKey(r)===key);if(other)row.duplicateOf=other.id;}
   }
-  function explainMatch(row) {
-    const bc = normCode(row.barcode) || (isBarcodeLike(row.sourceSku) ? normCode(row.sourceSku) : '');
+  function confusableAlert(product) {
+    if (!product) return '';
+    const sibs = confusableSiblings(product);
+    if (!sibs.length) return '';
+    const rows = [product].concat(sibs);
+    return `<div class="alert warning confusable-warn"><div>${icon('shield')}<span><strong>「${esc(product.name)}」还有 ${sibs.length} 个同规格、名字很像的商品，请核对编码或 69 码再保存</strong><small>它们规格都是 ${esc(product.spec || '未填')}，只差系列词，选错会发错货。</small></span></div><div class="table-wrap"><table class="data-table"><thead><tr><th>商品</th><th>供应商编码</th><th>69码</th></tr></thead><tbody>${rows.map(x => `<tr><td>${x.id === product.id ? '<strong>当前选择</strong> · ' : ''}${esc(x.name)}</td><td class="mono">${esc(x.supplierSku || '—')}</td><td class="mono">${esc(x.barcode || '—')}</td></tr>`).join('')}</tbody></table></div></div>`;
+  }
+  function explainMatch(row) {    const bc = normCode(row.barcode) || (isBarcodeLike(row.sourceSku) ? normCode(row.sourceSku) : '');
     const rowName = norm(row.productName), rowSpec = norm(row.sourceSpec);
     const scored = state.products.map(p => {
       const pName = norm(p.name), pSpec = norm(p.spec);
@@ -1988,7 +2017,7 @@
     }).sort((a, b) => (b.bcHit - a.bcHit) || (b.specEq - a.specEq) || (b.nameScore - a.nameScore));
     return { bc, top: scored.slice(0, 3) };
   }
-  function orderModal(id){const row=state.orders.find(r=>r.id===id);if(!row)return;const s=status(row),p=s.product||suggestion(row);openModal('核对订单与商品映射',`<div class="order-source"><span class="pill neutral">${esc(row.customer)}</span><span>${esc(row.sourceFile)} · ${esc(row.sourceSheet)} 第 ${row.sourceRow} 行</span></div>${s.issues.length?`<div class="alert warning">${esc(s.issues.join('；'))}</div>`:''}<form id="order-form"><div class="form-grid">${field('订单号（可空）','orderNo',row.orderNo)}${field('客户名称','customer',row.customer,{required:true})}${field('来源商品名称','productName',row.productName,{required:true,full:true})}${field('来源规格','sourceSpec',row.sourceSpec)}${field('客户商品编码','sourceSku',row.sourceSku)}${selectField('确认对应的标准商品及供应商','productId',[['','请选择商品'],...state.products.map(p=>[p.id,`${sById(p.supplierId)?.name} · ${p.supplierSku} · ${p.name}`])],p?.id||'',true)}${!s.product?(()=>{const ex=explainMatch(row);const reasons=[];if(ex.bc)reasons.push(`条码 <code>${esc(ex.bc)}</code> 在商品库里没有唯一对应`);if(row.sourceSpec)reasons.push(`来源规格「${esc(row.sourceSpec)}」需与商品规格完全一致`);if(!row.sourceSpec)reasons.push('来源表没有规格，只能靠名称判断');const nearExact=ex.top.find(t=>t.nameScore>=100&&!String(t.p.spec||'').trim());if(nearExact)reasons.push(`商品库里「${esc(nearExact.p.name)}」的规格是空的，补上规格后即可自动匹配`);reasons.push('即使品名完全一致，规格也必须一致才会自动匹配');
+  function orderModal(id){const row=state.orders.find(r=>r.id===id);if(!row)return;const s=status(row),p=s.product||suggestion(row);openModal('核对订单与商品映射',`<div class="order-source"><span class="pill neutral">${esc(row.customer)}</span><span>${esc(row.sourceFile)} · ${esc(row.sourceSheet)} 第 ${row.sourceRow} 行</span></div>${s.issues.length?`<div class="alert warning">${esc(s.issues.join('；'))}</div>`:''}${confusableAlert(p)}<form id="order-form"><div class="form-grid">${field('订单号（可空）','orderNo',row.orderNo)}${field('客户名称','customer',row.customer,{required:true})}${field('来源商品名称','productName',row.productName,{required:true,full:true})}${field('来源规格','sourceSpec',row.sourceSpec)}${field('客户商品编码','sourceSku',row.sourceSku)}${selectField('确认对应的标准商品及供应商','productId',[['','请选择商品'],...state.products.map(p=>[p.id,`${sById(p.supplierId)?.name} · ${p.supplierSku} · ${p.name}`])],p?.id||'',true)}${!s.product?(()=>{const ex=explainMatch(row);const reasons=[];if(ex.bc)reasons.push(`条码 <code>${esc(ex.bc)}</code> 在商品库里没有唯一对应`);if(row.sourceSpec)reasons.push(`来源规格「${esc(row.sourceSpec)}」需与商品规格完全一致`);if(!row.sourceSpec)reasons.push('来源表没有规格，只能靠名称判断');const nearExact=ex.top.find(t=>t.nameScore>=100&&!String(t.p.spec||'').trim());if(nearExact)reasons.push(`商品库里「${esc(nearExact.p.name)}」的规格是空的，补上规格后即可自动匹配`);reasons.push('即使品名完全一致，规格也必须一致才会自动匹配');const tk=nameTokens(row.productName);if(tk.length)reasons.push('订单名里有「'+esc(tk.join('、'))+'」，商品名里没有（或反过来）就不会自动匹配');
         return `<div class="field full match-debug"><div class="match-debug-head">${icon('search')} ${s.issues.some(x=>x.includes('多个商品'))?'匹配到多个商品，请人工确认':'为什么没有自动匹配'}</div><ul>${reasons.map(r=>`<li>${r}</li>`).join('')}</ul><table class="data-table"><thead><tr><th>候选商品</th><th>名称相似度</th><th>规格</th></tr></thead><tbody>${ex.top.map(t=>`<tr><td>${esc(t.p.name)}<small class="muted"> · ${esc(sById(t.p.supplierId)?.name || '—')}</small></td><td class="numeric">${t.nameScore}%</td><td>${t.specEq?'<span class="pill success">一致</span>':`<span class="pill warning">不一致</span> <small class="muted">${esc(t.p.spec || '空')}</small>`}</td></tr>`).join('')}</tbody></table></div>`;})():''}<label class="checkbox-row field full"><input type="checkbox" name="remember" checked><span>将此客户的商品名称与规格保存为映射，下次复用</span></label>${field('数量','quantity',row.quantity,{type:'number',required:true})}${field('收货人','recipient',row.recipient,{required:true})}${field('收货电话','phone',row.phone,{required:true})}${field('买家昵称（可空）','buyerNickname',row.buyerNickname)}${field('完整收货地址','address',row.address,{required:true,full:true})}${field('备注','remark',row.remark,{full:true})}<label class="checkbox-row field full"><input type="checkbox" name="excluded" ${row.excluded?'checked':''}><span>排除此行，不参与导出</span></label>${row.duplicateOf||row.duplicateDiscriminator?`<label class="checkbox-row field full"><input type="checkbox" name="independent" ${row.duplicateDiscriminator?'checked':''}><span>作为独立明细保留（确认这不是修订版本）</span></label>`:''}</div>${row.duplicateOf?'<div class="alert warning">这是重复或修订版本。默认保留本行并排除同组其他版本；真实独立订单行请勾选“作为独立明细保留”。</div>':''}<p class="form-error" id="order-error"></p><details><summary>查看原始字段</summary><div class="raw-grid">${Object.entries(row.raw||{}).map(([k,v])=>`<div><strong>${esc(k)}</strong><span>${esc(v)}</span></div>`).join('')}</div></details></form>`,`<button class="btn secondary" data-cancel>取消</button><button class="btn danger" id="delete-order">删除明细</button><button class="btn" id="save-order">保存并重新检查</button>`,true);
         $('#delete-order')?.addEventListener('click',()=>confirmDialog('删除订单明细','确认删除这一条明细？删除后不可恢复。',async()=>{closeModal();await deleteOrders([row.id],'已删除 1 条明细。');}));
 $('#save-order').onclick=async()=>{const f=new FormData($('#order-form'));const product=pById(f.get('productId'));const excluded=f.has('excluded');if(!excluded&&!product){$('#order-error').textContent='请选择标准商品，或将本行排除。';return;}const keys=['orderNo','customer','productName','sourceSpec','sourceSku','recipient','phone','buyerNickname','address','remark'];keys.forEach(k=>row[k]=String(f.get(k)||'').trim());if(!row.buyerNickname)row.buyerNickname=row.recipient;row.phone=normalizePhone(row.phone);ensureCustomer(row.customer);row.quantity=Number(f.get('quantity'));row.excluded=excluded;row.productId=product?.id||'';row.manual=!!product;delete row.exportedAt;
@@ -2578,7 +2607,7 @@ if (filled) await save();
     $$('[data-delete-batch]').forEach(b=>b.onclick=()=>{const batch=state.batches.find(x=>x.id===b.dataset.deleteBatch);confirmDialog('删除订单批次',`确认删除“${batch.name}”及其订单明细？`,async()=>{const ids=new Set(state.orders.filter(r=>r.batchId===batch.id).map(r=>r.id));state.orders=state.orders.filter(r=>r.batchId!==batch.id);state.orders.forEach(r=>{if(ids.has(r.duplicateOf))delete r.duplicateOf;});state.batches=state.batches.filter(x=>x.id!==batch.id);state.activeBatchIds=state.activeBatchIds.filter(id=>id!==batch.id);invalidate();await save();render();toast('批次已删除。');});});
   }
   async function loadDemo(){if(state.batches.some(b=>b.demo)){toast('演示数据已经载入，可在“管理导入批次”中删除。','warning');return;}const add=async()=>{const id=uid();state.batches.push({id,name:'演示订单（模拟数据）.xlsx',customer:'演示客户',hash:'demo-'+id,demo:true,createdAt:new Date().toISOString()});for(let i=0;i<6;i++){const c=OrderSeed.candidates[i<2?0:i<5?1:2];state.orders.push({id:uid(),batchId:id,customer:c.customer,orderNo:'DEMO-'+String(i+1).padStart(4,'0'),productName:c.name,sourceSku:c.sourceSku||'',sourceSpec:c.customer==='GBH'?'早餐代餐':'',sourceLineId:'demo-'+i,quantity:1,recipient:'模拟收件人'+(i+1),phone:'1380000000'+i,address:'示例省示例市示例区演示路'+(i+1)+'号（模拟地址）',buyerNickname:'',remark:'模拟数据，请勿实际发货',date:stamp(),unitPrice:'',sourceFile:'演示订单（模拟数据）.xlsx',sourceSheet:'模拟数据',sourceRow:i+2,excluded:false,manual:false,raw:{说明:'模拟数据，请勿实际发货'}});}includeNewBatch(id);invalidate();await save();render();toast('已载入6条模拟订单，请确认商品映射。');};if(activeRows().length)confirmDialog('加入演示订单','将新增6条模拟订单，可在批次管理中删除。本次选中的批次会一同参与后续生成。',add);else await add();}
-  window.OrderFlow={getState:()=>copy(state),status,summary,findProducts,validateBackup,exportIssues,templateValue,UNIFIED,autoMap,activeRows,duplicateKey,mergeOnlyAdditions};
+  window.OrderFlow={getState:()=>copy(state),status,summary,findProducts,confusableSiblings,validateBackup,exportIssues,templateValue,UNIFIED,autoMap,activeRows,duplicateKey,mergeOnlyAdditions};
   document.addEventListener('orderflow:members', () => membersModal());
   const boot=()=>{ if (window.OrderAuth && window.OrderAuth.ready) window.OrderAuth.ready.then(() => init()); else init(); };
   document.readyState==='loading'?document.addEventListener('DOMContentLoaded',boot):boot();
