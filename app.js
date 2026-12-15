@@ -949,9 +949,21 @@
       });
     });
   }
-  function reconAccount(name, kind = 'customer') {
+  // 充值是否落在当前选中的日/月内。
+  function rechargePeriodMatch(r) {
+    if (!reconPeriod) return true;
+    const d = String(r.date || '').trim();
+    if (!d) return false;
+    if (reconPeriodMode === 'month') return d.slice(0, 7) === reconPeriod.slice(0, 7);
+    return d === reconPeriod;
+  }
+  function reconDepositInPeriod(name, kind = 'customer') {
+    return rechargeRecords(name, kind).filter(rechargePeriodMatch).reduce((n, r) => n + (Number(r.amount) || 0), 0);
+  }
+  function reconAccount(name, kind = 'customer', opts = {}) {
     let total = 0, noPrice = 0, count = 0;
-    for (const o of state.orders) {
+    const rows = opts.allOrders ? state.orders : reconBase();
+    for (const o of rows) {
       if (o.excluded) continue;
       const line = reconLine(o, kind === 'supplier' ? 'supplier' : 'customer');
       const owner = kind === 'supplier' ? line.supplierKey : line.customer;
@@ -960,7 +972,7 @@
       if (line.amount == null) noPrice++;
       else total += line.amount;
     }
-    const deposit = reconDeposit(name, kind);
+    const deposit = opts.allOrders ? reconDeposit(name, kind) : reconDepositInPeriod(name, kind);
     return { deposit, total: Math.round(total * 100) / 100, balance: Math.round((deposit - total) * 100) / 100, noPrice, count };
   }
   const RECON_BILL_HEADERS = ['订单编号', '收件人', '收件人电话', '收件人地址', '发货状态', '发货时间', '物流公司', '物流单号', '客户名称', '商品名称', '商品单价', '商品数量', '商品金额（商品单价*商品数量）', '订单金额（含运费）', '运费', '退款说明', '售后凭证', '订单状态', '下单时间', '付款时间', '账期类型', '对账状态', '收款状态', '收款人', '收款方式', '收款时间', '税收编码', '税率', '是否开票', '是否 完成对账备注'];
@@ -1001,7 +1013,7 @@
   function balanceNoticeItems() {
     const out = [];
     for (const c of state.customers) {
-      const acc = reconAccount(c.name, 'customer');
+      const acc = reconAccount(c.name, 'customer', { allOrders: true });
       if ((acc.count > 0 || acc.deposit > 0) && acc.balance <= 0) out.push({ name: c.name, deposit: acc.deposit, total: acc.total, balance: acc.balance });
     }
     return out.sort((a, b) => a.balance - b.balance);
@@ -1035,21 +1047,23 @@
       balance: groups.reduce((n, g) => n + (g.balance || 0), 0),
       noPrice: groups.reduce((n, g) => n + (g.noPrice || 0), 0)
     };
+    const scopeRows = reconScopeRows();
+    const summaryLabel = (reconPeriod || reconScope === 'active') ? '当前范围' : '全部';
     return `<div class="page-intro"><div><div class="eyebrow">RECONCILIATION</div><h1>谁的单，多少钱，一页看清</h1><p>${isSup ? '按供应商汇总应付款：商品、数量、供价、金额。' : '按客户汇总应收款：商品、数量、单价、金额；填了充值金额还能看账户余额。'}已排除的明细不计入。</p></div><div class="intro-actions"><div class="tabs"><button class="tab ${isSup ? '' : 'active'}" data-recon-mode="customer">客户对账</button><button class="tab ${isSup ? 'active' : ''}" data-recon-mode="supplier">供应商对账</button></div>${rows.length ? `<button class="btn secondary" id="recon-import">${icon('upload')} 导入${groupLabel}对账</button><button class="btn secondary" id="recon-export">${icon('download')} 导出${groupLabel}对账单</button>` : ''}<input type="file" id="recon-file" accept=".xlsx,.xls,.csv" hidden></div></div>
-      ${!reconScopeRows().length ? `<section class="card"><div class="empty-state">${icon('file')}<h3>还没有可对账的订单</h3><p>先到「订单采集与匹配」导入并匹配订单。</p><button class="btn" data-go="import">前往订单采集与匹配</button></div></section>` : !rows.length ? `<section class="card"><div class="empty-state">${icon('file')}<h3>${esc(reconPeriod)} 没有订单</h3><p>当前只显示 ${esc(reconPeriod)} 的对账数据，其他日期还有订单。</p><button class="btn" id="recon-period-reset-empty">查看全部时间</button></div></section>${reconSummarySection(mode, '', isSup)}` : `
+      ${scopeRows.length ? reconSummarySection(mode, pick, isSup) : ''}
+      ${!scopeRows.length ? `<section class="card"><div class="empty-state">${icon('file')}<h3>还没有可对账的订单</h3><p>先到「订单采集与匹配」导入并匹配订单。</p><button class="btn" data-go="import">前往订单采集与匹配</button></div></section>` : !rows.length ? `<section class="card"><div class="empty-state">${icon('file')}<h3>${esc(reconPeriod)} 没有订单</h3><p>当前只显示 ${esc(reconPeriod)} 的对账数据，其他日期还有订单。</p><button class="btn" id="recon-period-reset-empty">查看全部时间</button></div></section>` : `
       <div class="stats-grid">${[['box', groupLabel + '数', groups.length, `有订单的${groupLabel}`, '家'], ['file', '订单明细', lines.length, pick || `全部${groupLabel}`, '条'], ['check', '商品件数', units, '按订单数量累计', '件'], ['clock', isSup ? '应付合计' : '应收合计', reconMoney(amount), noPrice ? `还有 ${noPrice} 条缺${isSup ? '供价' : '客户报价'}` : `按${isSup ? '供价' : '客户报价'}计算`, '元']].map(([ic, l, v, n, u]) => `<article class="stat-card"><div class="stat-icon blue">${icon(ic)}</div><div><div class="stat-label">${l}</div><div class="stat-value">${v}<span>${u}</span></div><div class="stat-note">${n}</div></div></article>`).join('')}</div>
       <section class="card recon-account"><div class="recon-account-row">
-        <div class="recon-field"><span>${pick ? esc(pick) + (isSup ? ' 已充值金额' : ' 总充值金额') : `全部${groupLabel}${isSup ? '已充值' : '充值'}合计`}</span><strong>¥${reconMoney(account.deposit)}</strong></div>
+        <div class="recon-field"><span>${pick ? esc(pick) + ' ' + (summaryLabel === '全部' ? (isSup ? '已充值金额' : '总充值金额') : '当前范围充值') : `${summaryLabel}${groupLabel}${isSup ? '已充值' : '充值'}合计`}</span><strong>¥${reconMoney(account.deposit)}</strong></div>
         ${pick ? `<div class="recon-actions"><button class="btn secondary small" id="recon-recharge">${icon('plus')} 充值</button><button class="btn ghost small" id="recon-recharge-list">充值记录</button></div>` : `<div class="recon-hint">在左侧选一个${groupLabel}后可充值、查看充值记录</div>`}
-        <div class="recon-field"><span>全部订单${isSup ? '应付' : '应收'}</span><strong>¥${reconMoney(account.total)}</strong></div>
+        <div class="recon-field"><span>${summaryLabel === '全部' ? '全部订单' : '当前范围'}${isSup ? '应付' : '应收'}</span><strong>¥${reconMoney(account.total)}</strong></div>
         <div class="recon-field"><span>账户余额</span><strong class="${account.balance < 0 ? 'neg' : 'pos'}">¥${reconMoney(account.balance)}</strong></div>
         ${account.noPrice ? `<div class="recon-hint">${account.noPrice} 条明细缺${isSup ? '供价' : '单价'}，未计入${isSup ? '应付' : '应收'}</div>` : ''}
       </div></section>
-      ${reconSummarySection(mode, pick, isSup)}
       <div class="export-layout"><aside class="card export-list"><div class="card-header"><h2>${groupLabel} <span class="count">${groups.length}</span></h2></div>
         <button class="export-group ${pick === '' ? 'active' : ''}" data-recon-group=""><span class="supplier-avatar">全</span><span><strong>全部${groupLabel}</strong><small>${rows.length} 条明细</small></span>${icon('arrow')}</button>
         ${groups.map(g => `<button class="export-group ${pick === g.name ? 'active' : ''}" data-recon-group="${esc(g.name)}"><span class="supplier-avatar">${esc(g.name.slice(0, 1))}</span><span><strong>${esc(g.name)}</strong><small>${g.count} 条明细 · ¥${reconMoney(g.amount)}${!isSup && g.deposit ? ` · 余额 ¥${reconMoney(g.balance)}` : ''}</small></span>${icon('arrow')}</button>`).join('')}
-      </aside><section class="card export-preview"><div class="card-header"><div><h2>${pick ? esc(pick) : `全部${groupLabel}`} · 订单明细</h2><p class="muted">${reconScope === 'active' ? '仅本次勾选的批次' : '含历史批次'} · ${lines.length} 条 · ${isSup ? '应付' : '应收'}合计 ¥${reconMoney(amount)}${noPrice ? ` · ${noPrice} 条缺${isSup ? '供价' : '单价'}` : ''}</p></div><div class="intro-actions"><div class="tabs"><button class="tab ${reconScope === 'all' ? 'active' : ''}" data-recon-scope="all">全部订单</button><button class="tab ${reconScope === 'active' ? 'active' : ''}" data-recon-scope="active">仅本次批次</button></div></div></div>
+      </aside><section class="card export-preview"><div class="card-header"><div><h2>${pick ? esc(pick) : `全部${groupLabel}`} · 订单明细</h2><p class="muted">${reconScope === 'active' ? '仅本次勾选的批次' : '含历史批次'}${reconPeriod ? ' · 时间：' + esc(reconPeriod) : ''} · ${lines.length} 条 · ${isSup ? '应付' : '应收'}合计 ¥${reconMoney(amount)}${noPrice ? ` · ${noPrice} 条缺${isSup ? '供价' : '单价'}` : ''}</p></div><div class="intro-actions"><div class="tabs"><button class="tab ${reconScope === 'all' ? 'active' : ''}" data-recon-scope="all">全部订单</button><button class="tab ${reconScope === 'active' ? 'active' : ''}" data-recon-scope="active">仅本次批次</button></div></div></div>
         ${lines.length ? `<div class="recon-bulk"><span class="muted" id="recon-pick-count">已选 0 条</span><button type="button" class="btn ghost small danger-ghost" id="recon-bulk-del" disabled>删除所选</button></div>` : ''}${noPrice ? `<div class="alert warning">${icon('shield')}<span>${noPrice} 条明细没有${isSup ? '供价（商品档案未填）' : '单价（源表未提供）'}，金额不计入合计；导出后可在 Excel 里补。</span></div>` : ''}
         <div class="table-wrap"><table class="data-table pool-table"><thead><tr><th class="pick-col"><input type="checkbox" id="recon-pick-all" aria-label="全选"></th>${RECON_BILL_HEADERS.map(h => `<th>${h}</th>`).join('')}<th class="pick-col">操作</th></tr></thead><tbody>${lines.slice(0, 200).map(l => `<tr><td class="pick-col"><input type="checkbox" data-recon-pick="${esc(l.orderId)}" aria-label="选择"></td>${reconBillValues(l, isSup ? 'supplier' : 'customer').map((v, i) => i === 28 ? `<td><label class="checkbox-row"><input type="checkbox" data-invoice="${esc(l.orderId)}" ${l.invoiced ? 'checked' : ''}><span>${l.invoiced ? '已开票' : '未开票'}</span></label></td>` : `<td class="${typeof v === 'number' ? 'numeric' : ''}"${i === 10 && l.priceFrom ? ` title="按 ${esc(l.priceFrom)} 起生效的价格"` : ''}>${v === '' ? '<span class="muted">—</span>' : esc(v)}</td>`).join('')}<td class="pick-col"><button type="button" class="text-link danger" data-recon-del="${esc(l.orderId)}">删除</button></td></tr>`).join('')}</tbody></table></div>
         <div class="pagination"><span>预览前 ${Math.min(lines.length, 200)} 条，导出包含全部 ${lines.length} 条。</span></div></section></div>`}`;
