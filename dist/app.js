@@ -1033,7 +1033,7 @@
       noPrice: groups.reduce((n, g) => n + (g.noPrice || 0), 0)
     };
     return `<div class="page-intro"><div><div class="eyebrow">RECONCILIATION</div><h1>谁的单，多少钱，一页看清</h1><p>${isSup ? '按供应商汇总应付款：商品、数量、供价、金额。' : '按客户汇总应收款：商品、数量、单价、金额；填了充值金额还能看账户余额。'}已排除的明细不计入。</p></div><div class="intro-actions"><div class="tabs"><button class="tab ${isSup ? '' : 'active'}" data-recon-mode="customer">客户对账</button><button class="tab ${isSup ? 'active' : ''}" data-recon-mode="supplier">供应商对账</button></div>${rows.length ? `<button class="btn secondary" id="recon-import">${icon('upload')} 导入${groupLabel}对账</button><button class="btn secondary" id="recon-export">${icon('download')} 导出${groupLabel}对账单</button>` : ''}<input type="file" id="recon-file" accept=".xlsx,.xls,.csv" hidden></div></div>
-      ${!rows.length ? `<section class="card"><div class="empty-state">${icon('file')}<h3>还没有可对账的订单</h3><p>先到「订单采集与匹配」导入并匹配订单。</p><button class="btn" data-go="import">前往订单采集与匹配</button></div></section>` : `
+      ${!reconScopeRows().length ? `<section class="card"><div class="empty-state">${icon('file')}<h3>还没有可对账的订单</h3><p>先到「订单采集与匹配」导入并匹配订单。</p><button class="btn" data-go="import">前往订单采集与匹配</button></div></section>` : !rows.length ? `<section class="card"><div class="empty-state">${icon('file')}<h3>${esc(reconPeriod)} 没有订单</h3><p>当前只显示 ${esc(reconPeriod)} 的对账数据，其他日期还有订单。</p><button class="btn" id="recon-period-reset-empty">查看全部时间</button></div></section>${reconSummarySection(mode, '', isSup)}` : `
       <div class="stats-grid">${[['box', groupLabel + '数', groups.length, `有订单的${groupLabel}`, '家'], ['file', '订单明细', lines.length, pick || `全部${groupLabel}`, '条'], ['check', '商品件数', units, '按订单数量累计', '件'], ['clock', isSup ? '应付合计' : '应收合计', reconMoney(amount), noPrice ? `还有 ${noPrice} 条缺${isSup ? '供价' : '客户报价'}` : `按${isSup ? '供价' : '客户报价'}计算`, '元']].map(([ic, l, v, n, u]) => `<article class="stat-card"><div class="stat-icon blue">${icon(ic)}</div><div><div class="stat-label">${l}</div><div class="stat-value">${v}<span>${u}</span></div><div class="stat-note">${n}</div></div></article>`).join('')}</div>
       <section class="card recon-account"><div class="recon-account-row">
         <div class="recon-field"><span>${pick ? esc(pick) + (isSup ? ' 已充值金额' : ' 总充值金额') : `全部${groupLabel}${isSup ? '已充值' : '充值'}合计`}</span><strong>¥${reconMoney(account.deposit)}</strong></div>
@@ -1181,6 +1181,7 @@
       render();
     });
     $('#recon-period-reset')?.addEventListener('click', () => { reconPeriod = ''; render(); });
+    $('#recon-period-reset-empty')?.addEventListener('click', () => { reconPeriod = ''; render(); });
     $('#recon-period-pick')?.addEventListener('change', e => {
       const v = String(e.target.value || '').trim();
       reconPeriod = v || '';
