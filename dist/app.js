@@ -864,7 +864,7 @@
     const totalNoPrice = sum.reduce((n, x) => n + x.noPrice, 0);
     const isMonth = reconPeriodMode === 'month';
     const unit = isMonth ? '月' : '日';
-    return `<section class="card recon-summary"><div class="card-header"><div><h2>${isMonth ? '月汇总' : '日汇总'} <span class="count">${sum.length}</span></h2><p class="muted">${pick ? esc(pick) + ' · ' : ''}按${isMonth ? '月份' : '日期'}汇总${reconPeriod ? `，当前只看 ${esc(reconPeriod)}` : `，点一行只看该${unit}`}。</p></div><div class="intro-actions"><div class="tabs"><button class="tab ${!isMonth ? 'active' : ''}" data-recon-period-mode="day">日汇总</button><button class="tab ${isMonth ? 'active' : ''}" data-recon-period-mode="month">月汇总</button></div>${reconPeriod ? '<button class="btn ghost small" id="recon-period-reset">查看全部时间</button>' : ''}</div></div>
+    return `<section class="card recon-summary"><div class="card-header"><div><h2>${isMonth ? '月汇总' : '日汇总'} <span class="count">${sum.length}</span></h2><p class="muted">${pick ? esc(pick) + ' · ' : ''}按${isMonth ? '月份' : '日期'}汇总${reconPeriod ? `，当前只看 ${esc(reconPeriod)}` : `，选择日期或点一行只看该${unit}`}。</p></div><div class="intro-actions"><label class="date-filter"><span>${isMonth ? '选择月份' : '选择日期'}</span><input type="${isMonth ? 'month' : 'date'}" id="recon-period-pick" value="${esc(reconPeriod && reconPeriod !== '未知日期' ? reconPeriod : '')}" aria-label="${isMonth ? '选择月份' : '选择日期'}"></label><div class="tabs"><button class="tab ${!isMonth ? 'active' : ''}" data-recon-period-mode="day">日汇总</button><button class="tab ${isMonth ? 'active' : ''}" data-recon-period-mode="month">月汇总</button></div>${reconPeriod ? '<button class="btn ghost small" id="recon-period-reset">查看全部时间</button>' : ''}</div></div>
       <div class="table-wrap"><table class="data-table recon-summary-table"><thead><tr><th>${isMonth ? '月份' : '日期'}</th><th>订单明细</th><th>商品件数</th><th>${isSup ? '应付金额' : '应收金额'}</th><th>缺${isSup ? '供价' : '单价'}</th><th>操作</th></tr></thead><tbody>${sum.map(s => `<tr class="${reconPeriod === s.key ? 'row-selected' : ''}"><td>${esc(s.key)}</td><td class="numeric">${s.count}</td><td class="numeric">${s.qty}</td><td class="numeric">¥${reconMoney(s.amount)}</td><td class="numeric">${s.noPrice ? s.noPrice : '—'}</td><td><button type="button" class="text-link" data-recon-period="${esc(s.key)}">${reconPeriod === s.key ? '取消筛选' : '只看这个' + unit}</button></td></tr>`).join('') || '<tr><td colspan="6" class="empty-cell">没有可汇总的订单</td></tr>'}</tbody><tfoot><tr><td><strong>合计</strong></td><td class="numeric">${totalCount}</td><td class="numeric">${totalQty}</td><td class="numeric"><strong>¥${reconMoney(totalAmount)}</strong></td><td class="numeric">${totalNoPrice || '—'}</td><td></td></tr></tfoot></table></div></section>`;
   }
   function reconLine(o, mode) {
@@ -1181,6 +1181,11 @@
       render();
     });
     $('#recon-period-reset')?.addEventListener('click', () => { reconPeriod = ''; render(); });
+    $('#recon-period-pick')?.addEventListener('change', e => {
+      const v = String(e.target.value || '').trim();
+      reconPeriod = v || '';
+      render();
+    });
     $('#recon-export')?.addEventListener('click', () => guardAsync(exportRecon));
     $('#recon-import')?.addEventListener('click', () => $('#recon-file').click());
     $('#recon-file')?.addEventListener('change', e => { const fl = e.target.files && e.target.files[0]; e.target.value = ''; if (fl) importRecon(fl); });
