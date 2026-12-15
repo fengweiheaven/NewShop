@@ -807,6 +807,8 @@
   let reconGroup = '';
   let reconScope = 'all';
   let reconMode = 'customer';
+  let reconPeriodMode = 'day';
+  let reconPeriod = '';
   // 取价用的日期：优先订单自带的下单时间，其次该批次的导入日期。
   function orderPriceDate(o) {
     const d = orderSheetDate(o);
@@ -815,8 +817,55 @@
     if (b && b.createdAt) { const t = new Date(b.createdAt); if (!isNaN(t.getTime())) return dateKey(t); }
     return '';
   }
-  function reconBase() {
+  // 对账用的订单范围：全部/本次批次，未排除。
+  function reconScopeRows() {
     return (reconScope === 'active' ? activeRows() : state.orders).filter(o => !o.excluded);
+  }
+  function reconPeriodOf(o) {
+    const d = orderPriceDate(o);
+    if (!d) return '未知日期';
+    return reconPeriodMode === 'month' ? d.slice(0, 7) : d;
+  }
+  function reconPeriodMatch(o) {
+    if (!reconPeriod) return true;
+    return reconPeriodOf(o) === reconPeriod;
+  }
+  function reconBase() {
+    return reconScopeRows().filter(reconPeriodMatch);
+  }
+  // 日/月汇总：按日期或月份把当前口径的明细汇总成一行。
+  function reconSummary(rows, mode) {
+    const map = new Map();
+    for (const o of rows) {
+      const line = reconLine(o, mode);
+      const key = reconPeriodOf(o);
+      if (!map.has(key)) map.set(key, { key, count: 0, qty: 0, amount: 0, noPrice: 0 });
+      const item = map.get(key);
+      item.count++;
+      item.qty += line.qty;
+      if (line.amount == null) item.noPrice++;
+      else item.amount += line.amount;
+    }
+    return [...map.values()].sort((a, b) => {
+      if (a.key === '未知日期') return 1;
+      if (b.key === '未知日期') return -1;
+      return b.key.localeCompare(a.key);
+    });
+  }
+  // 日/月汇总卡片：点一行只看该日/该月。
+  function reconSummarySection(mode, pick, isSup) {
+    const keyOf = o => mode === 'supplier' ? reconLine(o, mode).supplierKey : reconLine(o, mode).customer;
+    const all = reconScopeRows();
+    const sumRows = pick ? all.filter(o => keyOf(o) === pick) : all;
+    const sum = reconSummary(sumRows, mode);
+    const totalCount = sum.reduce((n, x) => n + x.count, 0);
+    const totalQty = sum.reduce((n, x) => n + x.qty, 0);
+    const totalAmount = sum.reduce((n, x) => n + x.amount, 0);
+    const totalNoPrice = sum.reduce((n, x) => n + x.noPrice, 0);
+    const isMonth = reconPeriodMode === 'month';
+    const unit = isMonth ? '月' : '日';
+    return `<section class="card recon-summary"><div class="card-header"><div><h2>${isMonth ? '月汇总' : '日汇总'} <span class="count">${sum.length}</span></h2><p class="muted">${pick ? esc(pick) + ' · ' : ''}按${isMonth ? '月份' : '日期'}汇总${reconPeriod ? `，当前只看 ${esc(reconPeriod)}` : `，点一行只看该${unit}`}。</p></div><div class="intro-actions"><div class="tabs"><button class="tab ${!isMonth ? 'active' : ''}" data-recon-period-mode="day">日汇总</button><button class="tab ${isMonth ? 'active' : ''}" data-recon-period-mode="month">月汇总</button></div>${reconPeriod ? '<button class="btn ghost small" id="recon-period-reset">查看全部时间</button>' : ''}</div></div>
+      <div class="table-wrap"><table class="data-table recon-summary-table"><thead><tr><th>${isMonth ? '月份' : '日期'}</th><th>订单明细</th><th>商品件数</th><th>${isSup ? '应付金额' : '应收金额'}</th><th>缺${isSup ? '供价' : '单价'}</th><th>操作</th></tr></thead><tbody>${sum.map(s => `<tr class="${reconPeriod === s.key ? 'row-selected' : ''}"><td>${esc(s.key)}</td><td class="numeric">${s.count}</td><td class="numeric">${s.qty}</td><td class="numeric">¥${reconMoney(s.amount)}</td><td class="numeric">${s.noPrice ? s.noPrice : '—'}</td><td><button type="button" class="text-link" data-recon-period="${esc(s.key)}">${reconPeriod === s.key ? '取消筛选' : '只看这个' + unit}</button></td></tr>`).join('') || '<tr><td colspan="6" class="empty-cell">没有可汇总的订单</td></tr>'}</tbody><tfoot><tr><td><strong>合计</strong></td><td class="numeric">${totalCount}</td><td class="numeric">${totalQty}</td><td class="numeric"><strong>¥${reconMoney(totalAmount)}</strong></td><td class="numeric">${totalNoPrice || '—'}</td><td></td></tr></tfoot></table></div></section>`;
   }
   function reconLine(o, mode) {
     const st = status(o), p = st.product || null;
@@ -993,6 +1042,7 @@
         <div class="recon-field"><span>账户余额</span><strong class="${account.balance < 0 ? 'neg' : 'pos'}">¥${reconMoney(account.balance)}</strong></div>
         ${account.noPrice ? `<div class="recon-hint">${account.noPrice} 条明细缺${isSup ? '供价' : '单价'}，未计入${isSup ? '应付' : '应收'}</div>` : ''}
       </div></section>
+      ${reconSummarySection(mode, pick, isSup)}
       <div class="export-layout"><aside class="card export-list"><div class="card-header"><h2>${groupLabel} <span class="count">${groups.length}</span></h2></div>
         <button class="export-group ${pick === '' ? 'active' : ''}" data-recon-group=""><span class="supplier-avatar">全</span><span><strong>全部${groupLabel}</strong><small>${rows.length} 条明细</small></span>${icon('arrow')}</button>
         ${groups.map(g => `<button class="export-group ${pick === g.name ? 'active' : ''}" data-recon-group="${esc(g.name)}"><span class="supplier-avatar">${esc(g.name.slice(0, 1))}</span><span><strong>${esc(g.name)}</strong><small>${g.count} 条明细 · ¥${reconMoney(g.amount)}${!isSup && g.deposit ? ` · 余额 ¥${reconMoney(g.balance)}` : ''}</small></span>${icon('arrow')}</button>`).join('')}
@@ -1030,7 +1080,7 @@
       const truthy = v => /^(是|已开票|开票|y|yes|true|1)$/i.test(v);
       const falsy = v => /^(否|未开票|不开票|n|no|false|0)$/i.test(v);
       const partyOf = l => mode === 'supplier' ? l.supplierKey : l.customer;
-      const lines = reconBase().map(o => reconLine(o, mode));
+      const lines = reconScopeRows().map(o => reconLine(o, mode));
       const byNo = new Map();
       for (const l of lines) if (l.orderNo) byNo.set(norm(l.orderNo), (byNo.get(norm(l.orderNo)) || []).concat(l));
       const byKey = new Map();
@@ -1108,7 +1158,8 @@
     const headers = RECON_BILL_HEADERS;
     const data = lines.map(l => reconBillValues(l, mode));
     const name = pick ? `${pick}_${isSup ? '供应商' : '客户'}对账` : `全部${isSup ? '供应商' : '客户'}_对账`;
-    await OrderExcel.downloadWorkbook({ headers, rows: data, sheetName: '对账单明细', filename: `${name}_${stamp()}.xlsx` });
+    const periodTag = reconPeriod ? `_${reconPeriod}` : '';
+    await OrderExcel.downloadWorkbook({ headers, rows: data, sheetName: '对账单明细', filename: `${name}${periodTag}_${stamp()}.xlsx` });
     if (!isSup) {
       const acc = pick ? reconAccount(pick) : groups.reduce((a, g) => ({ deposit: a.deposit + (g.deposit || 0), total: a.total + (g.total || 0), balance: a.balance + (g.balance || 0) }), { deposit: 0, total: 0, balance: 0 });
       toast(`已导出 ${data.length} 条客户对账；充值 ¥${reconMoney(acc.deposit)} · 应收 ¥${reconMoney(acc.total)} · 余额 ¥${reconMoney(acc.balance)}。`);
@@ -1120,6 +1171,16 @@
     $$('[data-recon-mode]').forEach(b => b.onclick = () => { if (reconMode !== b.dataset.reconMode) { reconMode = b.dataset.reconMode; reconGroup = ''; render(); } });
     $$('[data-recon-group]').forEach(b => b.onclick = () => { reconGroup = b.dataset.reconGroup; render(); });
     $$('[data-recon-scope]').forEach(b => b.onclick = () => { reconScope = b.dataset.reconScope; render(); });
+    $$('[data-recon-period-mode]').forEach(b => b.onclick = () => {
+      const m = b.dataset.reconPeriodMode;
+      if (reconPeriodMode !== m) { reconPeriodMode = m; reconPeriod = ''; render(); }
+    });
+    $$('[data-recon-period]').forEach(b => b.onclick = () => {
+      const k = b.dataset.reconPeriod;
+      reconPeriod = reconPeriod === k ? '' : k;
+      render();
+    });
+    $('#recon-period-reset')?.addEventListener('click', () => { reconPeriod = ''; render(); });
     $('#recon-export')?.addEventListener('click', () => guardAsync(exportRecon));
     $('#recon-import')?.addEventListener('click', () => $('#recon-file').click());
     $('#recon-file')?.addEventListener('change', e => { const fl = e.target.files && e.target.files[0]; e.target.value = ''; if (fl) importRecon(fl); });
