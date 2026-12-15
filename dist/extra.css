@@ -46,6 +46,12 @@
 
 /* 对账账户余额 */
 .recon-account{padding:0;margin-bottom:14px}
+.recon-summary{margin-bottom:14px}
+.recon-summary .card-header{padding:14px 18px 10px}
+.recon-summary .card-header h2{font-size:15px}
+.recon-summary-table{font-size:12px}
+.recon-summary-table tfoot td{background:#f8fafb;font-weight:600;border-top:1px solid var(--line)}
+.recon-summary-table tr.row-selected td{background:#eef8f6}
 .recon-account-row{display:flex;flex-wrap:wrap;align-items:flex-end;gap:26px;padding:16px 20px}
 .recon-field{display:flex;flex-direction:column;gap:6px;font-size:12px;color:var(--muted);min-width:150px}
 .recon-field span{font-weight:600;color:var(--text);font-size:12px}
