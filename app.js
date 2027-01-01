@@ -719,18 +719,21 @@
       });
     });
   }
-  function renderCustomers() {
+  function customerResultsHtml() {
     const q = norm(customerQuery);
     const rows = state.customers
       .filter(c => !q || norm(CUSTOMER_FIELDS.map(([k]) => c[k]).concat([c.note]).join(' ')).includes(q))
       .map(c => ({ ...c, orders: customerOrderCount(c.name) }))
       .sort((a, b) => b.orders - a.orders || a.name.localeCompare(b.name, 'zh-CN'));
     const cell = v => v === '' || v == null ? '<span class="muted">—</span>' : esc(v);
+    return rows.length ? `<div class="table-wrap"><table class="data-table pool-table"><thead><tr><th>供应商名称（公司简称）</th><th>公司名称</th><th>社会信用代码</th><th>公司地址</th><th>联系人姓名</th><th>联系人电话</th><th>开户银行</th><th>所在支行</th><th>银行联行号</th><th>银行账号</th><th>营业执照</th><th>经营范围</th><th>订单数</th><th>操作</th></tr></thead><tbody>${rows.map(c => `<tr><td class="product-cell"><strong>${esc(c.name)}</strong><small>${esc((c.createdAt || '').slice(0, 10))}</small></td><td>${cell(c.companyName)}</td><td class="mono">${cell(c.creditCode)}</td><td>${cell(c.companyAddress)}</td><td>${cell(c.contact)}</td><td class="mono">${cell(c.phone)}</td><td>${cell(c.bankName)}</td><td>${cell(c.bankBranch)}</td><td class="mono">${cell(c.bankCode)}</td><td class="mono">${cell(c.bankAccount)}</td><td>${cell(c.license)}</td><td>${cell(c.businessScope)}</td><td class="numeric">${c.orders}</td><td><button class="text-link" data-edit-customer="${esc(c.id)}">编辑</button></td></tr>`).join('')}</tbody></table></div>` : `<div class="empty-state">${icon('box')}<h3>${state.customers.length ? '没有匹配的客户' : '还没有客户'}</h3><p>${state.customers.length ? '换个关键词试试。' : '导入订单时会按客户名自动登记；也可以点右上角「新增客户」先建好。'}</p></div>`;
+  }
+  function renderCustomers() {
     return `<div class="page-intro"><div><div class="eyebrow">CUSTOMER LIBRARY</div><h1>谁给我们下的单</h1><p>按「客户信息表」的口径维护客户主体、联系人与银行资料；导入订单时按公司简称自动挂上。</p></div><div class="intro-actions"><button class="btn secondary" id="export-customers">${icon('download')} 导出客户信息表</button><button class="btn secondary" id="import-customers">${icon('upload')} 导入客户信息表</button><input type="file" id="customer-file" accept=".xlsx,.xls,.csv" hidden><button class="btn" id="new-customer">${icon('plus')} 新增客户</button></div></div>
-      ${rows.length ? `<div class="stats-grid">${[['box', '客户数', state.customers.length, '已登记客户', '个'], ['file', '有订单的客户', state.customers.filter(c => customerOrderCount(c.name) > 0).length, '至少下过一单', '个'], ['check', '订单总数', state.orders.length, '含历史批次', '条']].map(([ic, l, v, n, u]) => `<article class="stat-card"><div class="stat-icon blue">${icon(ic)}</div><div><div class="stat-label">${l}</div><div class="stat-value">${v}<span>${u}</span></div><div class="stat-note">${n}</div></div></article>`).join('')}</div>` : ''}
+      ${state.customers.length ? `<div class="stats-grid">${[['box', '客户数', state.customers.length, '已登记客户', '个'], ['file', '有订单的客户', state.customers.filter(c => customerOrderCount(c.name) > 0).length, '至少下过一单', '个'], ['check', '订单总数', state.orders.length, '含历史批次', '条']].map(([ic, l, v, n, u]) => `<article class="stat-card"><div class="stat-icon blue">${icon(ic)}</div><div><div class="stat-label">${l}</div><div class="stat-value">${v}<span>${u}</span></div><div class="stat-note">${n}</div></div></article>`).join('')}</div>` : ''}
       <section class="card"><div class="card-header"><div><h2>客户库 <span class="count">${state.customers.length}</span></h2><p class="muted">列与「客户信息表」表头一致：简称、公司名称、信用代码、联系人、电话、订单数；其余字段在编辑里。</p></div><div class="intro-actions"><button class="btn ghost small" id="sync-customers">从历史订单补登记</button></div></div>
       <div class="toolbar toolbar-end"><label class="search-wrap">${icon('search')}<input id="customer-search" class="search-input" value="${esc(customerQuery)}" placeholder="搜索简称、公司、信用代码、联系人" aria-label="搜索客户"></label></div>
-      ${rows.length ? `<div class="table-wrap"><table class="data-table pool-table"><thead><tr><th>供应商名称（公司简称）</th><th>公司名称</th><th>社会信用代码</th><th>公司地址</th><th>联系人姓名</th><th>联系人电话</th><th>开户银行</th><th>所在支行</th><th>银行联行号</th><th>银行账号</th><th>营业执照</th><th>经营范围</th><th>订单数</th><th>操作</th></tr></thead><tbody>${rows.map(c => `<tr><td class="product-cell"><strong>${esc(c.name)}</strong><small>${esc((c.createdAt || '').slice(0, 10))}</small></td><td>${cell(c.companyName)}</td><td class="mono">${cell(c.creditCode)}</td><td>${cell(c.companyAddress)}</td><td>${cell(c.contact)}</td><td class="mono">${cell(c.phone)}</td><td>${cell(c.bankName)}</td><td>${cell(c.bankBranch)}</td><td class="mono">${cell(c.bankCode)}</td><td class="mono">${cell(c.bankAccount)}</td><td>${cell(c.license)}</td><td>${cell(c.businessScope)}</td><td class="numeric">${c.orders}</td><td><button class="text-link" data-edit-customer="${esc(c.id)}">编辑</button></td></tr>`).join('')}</tbody></table></div>` : `<div class="empty-state">${icon('box')}<h3>${state.customers.length ? '没有匹配的客户' : '还没有客户'}</h3><p>${state.customers.length ? '换个关键词试试。' : '导入订单时会按客户名自动登记；也可以点右上角「新增客户」先建好。'}</p></div>`}</section>`;
+      <div id="customer-results">${customerResultsHtml()}</div></section>`;
   }
   async function importCustomers(file) {
     if (!file) return;
@@ -789,12 +792,17 @@
     toast(`已导出 ${rows.length} 个客户。`);
   }
   function bindCustomers() {
+    const bindCustomerEdits = () => $$('[data-edit-customer]').forEach(b => b.onclick = () => customerModal(b.dataset.editCustomer));
+    bindCustomerEdits();
     $('#new-customer')?.addEventListener('click', () => customerModal());
-    $$('[data-edit-customer]').forEach(b => b.onclick = () => customerModal(b.dataset.editCustomer));
     $('#export-customers')?.addEventListener('click', () => guardAsync(exportCustomers));
     $('#import-customers')?.addEventListener('click', () => $('#customer-file').click());
     $('#customer-file')?.addEventListener('change', e => { const fl = e.target.files && e.target.files[0]; e.target.value = ''; if (fl) importCustomers(fl); });
-    $('#customer-search')?.addEventListener('input', e => { customerQuery = e.target.value; render(); const el = $('#customer-search'); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } });
+    $('#customer-search')?.addEventListener('input', e => {
+      customerQuery = e.target.value;
+      const box = $('#customer-results');
+      if (box) { box.innerHTML = customerResultsHtml(); bindCustomerEdits(); }
+    });
     $('#sync-customers')?.addEventListener('click', async () => {
       let added = 0;
       const before = state.customers.length;
