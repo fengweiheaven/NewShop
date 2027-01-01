@@ -240,6 +240,8 @@ python -m http.server 8765 --directory dist
 
 入口 `renderCustomers()`，页面标识 `customers`，新增/编辑弹窗为 `customerModal()`。
 
+- 客户搜索框 `#customer-search` 输入时只更新 `#customer-results` 区块（`customerResultsHtml()`）并重新绑定编辑按钮，**不整页 `render()`**，避免输入法组合期间输入框被重建导致无法打字/丢焦点；统计卡片在客户库非空时始终显示，不随搜索词隐藏。
+
 - 数据模型：`state.customers[]`，字段 `id, name, contact, phone, note, deposit, createdAt`；名称按 `norm()` 查重。充值金额不在客户表单里维护，改由对账页的充值流水汇总（见第 10 节）。
 - 导入订单时，客户名（`d.customer`）由 `ensureCustomer()` 自动登记；在订单弹窗里改名也会补登记。
 - 旧工作区没有 `customers` 字段时，`migrateScope()` 会用历史订单里的客户名生成初始清单。
