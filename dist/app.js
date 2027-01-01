@@ -822,6 +822,7 @@
     });
   }
   let reconGroup = '';
+  let reconGroupQuery = '';
   let reconScope = 'all';
   let reconMode = 'customer';
   let reconPeriodMode = 'day';
@@ -1073,6 +1074,9 @@
     };
     const scopeRows = reconScopeRows();
     const summaryLabel = (reconPeriod || reconScope === 'active') ? '当前范围' : '全部';
+    const gq = norm(reconGroupQuery);
+    const groupVisible = g => !gq || norm(g.name).includes(gq);
+    const anyGroupVisible = groups.some(groupVisible);
     return `<div class="page-intro"><div><div class="eyebrow">RECONCILIATION</div><h1>谁的单，多少钱，一页看清</h1><p>${isSup ? '按供应商汇总应付款：商品、数量、供价、金额。' : '按客户汇总应收款：商品、数量、单价、金额；填了充值金额还能看账户余额。'}已排除的明细不计入。</p></div><div class="intro-actions"><div class="tabs"><button class="tab ${isSup ? '' : 'active'}" data-recon-mode="customer">客户对账</button><button class="tab ${isSup ? 'active' : ''}" data-recon-mode="supplier">供应商对账</button></div>${rows.length ? `<button class="btn secondary" id="recon-import">${icon('upload')} 导入${groupLabel}对账</button><button class="btn secondary" id="recon-export">${icon('download')} 导出${groupLabel}对账单</button>` : ''}<input type="file" id="recon-file" accept=".xlsx,.xls,.csv" hidden></div></div>
       ${groups.length || scopeRows.length ? reconSummarySection(mode, pick, isSup) : ''}
       ${!groups.length && !rows.length ? `<section class="card"><div class="empty-state">${icon('file')}<h3>还没有可对账的订单</h3><p>先到「订单采集与匹配」导入并匹配订单，或在「${groupLabel}库」新增${groupLabel}。</p><button class="btn" data-go="${isSup ? 'suppliers' : 'customers'}">前往${groupLabel}库</button></div></section>` : `
@@ -1084,9 +1088,10 @@
         <div class="recon-field"><span>账户余额</span><strong class="${account.balance < 0 ? 'neg' : 'pos'}">¥${reconMoney(account.balance)}</strong></div>
         ${account.noPrice ? `<div class="recon-hint">${account.noPrice} 条明细缺${isSup ? '供价' : '单价'}，未计入${isSup ? '应付' : '应收'}</div>` : ''}
       </div></section>
-      <div class="export-layout"><aside class="card export-list"><div class="card-header"><h2>${groupLabel} <span class="count">${groups.length}</span></h2></div>
-        <button class="export-group ${pick === '' ? 'active' : ''}" data-recon-group=""><span class="supplier-avatar">全</span><span><strong>全部${groupLabel}</strong><small>${rows.length} 条明细</small></span>${icon('arrow')}</button>
-        ${groups.map(g => `<button class="export-group ${pick === g.name ? 'active' : ''}" data-recon-group="${esc(g.name)}"><span class="supplier-avatar">${esc(g.name.slice(0, 1))}</span><span><strong>${esc(g.name)}</strong><small>${g.count} 条明细 · ¥${reconMoney(g.amount)}${!isSup && g.deposit ? ` · 余额 ¥${reconMoney(g.balance)}` : ''}</small></span>${icon('arrow')}</button>`).join('')}
+      <div class="export-layout"><aside class="card export-list"><div class="card-header"><h2>${groupLabel} <span class="count">${groups.length}</span></h2><input id="recon-group-search" type="search" class="search-input recon-group-search" value="${esc(reconGroupQuery)}" placeholder="搜索${groupLabel}" autocomplete="off" aria-label="搜索${groupLabel}"></div>
+        <button class="export-group ${pick === '' ? 'active' : ''}" data-recon-group="" ${gq ? 'hidden' : ''}><span class="supplier-avatar">全</span><span><strong>全部${groupLabel}</strong><small>${rows.length} 条明细</small></span>${icon('arrow')}</button>
+        ${groups.map(g => `<button class="export-group ${pick === g.name ? 'active' : ''}" data-recon-group="${esc(g.name)}" ${groupVisible(g) ? '' : 'hidden'}><span class="supplier-avatar">${esc(g.name.slice(0, 1))}</span><span><strong>${esc(g.name)}</strong><small>${g.count} 条明细 · ¥${reconMoney(g.amount)}${!isSup && g.deposit ? ` · 余额 ¥${reconMoney(g.balance)}` : ''}</small></span>${icon('arrow')}</button>`).join('')}
+        <div class="muted" id="recon-group-empty" style="padding:12px 16px" ${anyGroupVisible ? 'hidden' : ''}>没有匹配的${groupLabel}</div>
       </aside><section class="card export-preview"><div class="card-header"><div><h2>${pick ? esc(pick) : `全部${groupLabel}`} · 订单明细</h2><p class="muted">${reconScope === 'active' ? '仅本次勾选的批次' : '含历史批次'}${reconPeriod ? ' · 时间：' + esc(reconPeriod) : ''} · ${lines.length} 条 · ${isSup ? '应付' : '应收'}合计 ¥${reconMoney(amount)}${noPrice ? ` · ${noPrice} 条缺${isSup ? '供价' : '单价'}` : ''}</p></div><div class="intro-actions"><div class="tabs"><button class="tab ${reconScope === 'all' ? 'active' : ''}" data-recon-scope="all">全部订单</button><button class="tab ${reconScope === 'active' ? 'active' : ''}" data-recon-scope="active">仅本次批次</button></div></div></div>
         ${lines.length ? `<div class="recon-bulk"><span class="muted" id="recon-pick-count">已选 0 条</span><button type="button" class="btn ghost small danger-ghost" id="recon-bulk-del" disabled>删除所选</button></div>` : ''}${noPrice ? `<div class="alert warning">${icon('shield')}<span>${noPrice} 条明细没有${isSup ? '供价（商品档案未填）' : '单价（源表未提供）'}，金额不计入合计；导出后可在 Excel 里补。</span></div>` : ''}
         ${lines.length ? `<div class="table-wrap"><table class="data-table pool-table"><thead><tr><th class="pick-col"><input type="checkbox" id="recon-pick-all" aria-label="全选"></th>${RECON_BILL_HEADERS.map(h => `<th>${h}</th>`).join('')}<th class="pick-col">操作</th></tr></thead><tbody>${lines.slice(0, 200).map(l => `<tr><td class="pick-col"><input type="checkbox" data-recon-pick="${esc(l.orderId)}" aria-label="选择"></td>${reconBillValues(l, isSup ? 'supplier' : 'customer').map((v, i) => i === 28 ? `<td><label class="checkbox-row"><input type="checkbox" data-invoice="${esc(l.orderId)}" ${l.invoiced ? 'checked' : ''}><span>${l.invoiced ? '已开票' : '未开票'}</span></label></td>` : `<td class="${typeof v === 'number' ? 'numeric' : ''}"${i === 10 && l.priceFrom ? ` title="按 ${esc(l.priceFrom)} 起生效的价格"` : ''}>${v === '' ? '<span class="muted">—</span>' : esc(v)}</td>`).join('')}<td class="pick-col"><button type="button" class="text-link danger" data-recon-del="${esc(l.orderId)}">删除</button></td></tr>`).join('')}</tbody></table></div>
@@ -1210,8 +1215,22 @@
     }
   }
   function bindRecon() {
-    $$('[data-recon-mode]').forEach(b => b.onclick = () => { if (reconMode !== b.dataset.reconMode) { reconMode = b.dataset.reconMode; reconGroup = ''; render(); } });
+    $$('[data-recon-mode]').forEach(b => b.onclick = () => { if (reconMode !== b.dataset.reconMode) { reconMode = b.dataset.reconMode; reconGroup = ''; reconGroupQuery = ''; render(); } });
     $$('[data-recon-group]').forEach(b => b.onclick = () => { reconGroup = b.dataset.reconGroup; render(); });
+    $('#recon-group-search')?.addEventListener('input', e => {
+      reconGroupQuery = e.target.value;
+      const q = norm(reconGroupQuery);
+      let shown = 0;
+      $$('[data-recon-group]').forEach(b => {
+        const name = b.dataset.reconGroup || '';
+        if (!name) { b.hidden = !!q; return; }
+        const hit = !q || norm(name).includes(q);
+        b.hidden = !hit;
+        if (hit) shown++;
+      });
+      const empty = $('#recon-group-empty');
+      if (empty) empty.hidden = shown > 0;
+    });
     $$('[data-recon-scope]').forEach(b => b.onclick = () => { reconScope = b.dataset.reconScope; render(); });
     $$('[data-recon-period-mode]').forEach(b => b.onclick = () => {
       const m = b.dataset.reconPeriodMode;

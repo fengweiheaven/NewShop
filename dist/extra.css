@@ -310,4 +310,7 @@ body.idle-locked{overflow:hidden}
 .export-date-bar input[type="datetime-local"]{width:196px;height:32px}
 .export-date-bar select{height:32px;max-width:150px}
 .export-date-bar .muted{font-size:12px}
+.export-list .card-header{gap:8px}
+.export-list .card-header h2{flex-shrink:0}
+.recon-group-search{width:96px!important;min-width:0;flex:1;min-height:30px!important;padding:5px 8px!important;font-size:10px!important}
 .quote-check[hidden]{display:none}
