@@ -275,11 +275,11 @@ python -m http.server 8765 --directory dist
 
 人工在订单弹窗里选定商品保存时，如果自动匹配结果不是所选商品，会自动把「客户 + 品名 + 规格」写进该商品的别名，下次同样写法即可直接命中。
 
-- 商品报价单：商品表每行的「报价单」按钮打开 `quoteModal()`，按客户维护该商品价格。数据存 `product.quotes = [{ customer, price, from, to? }]`，**`from` / `to` 是这条价格的生效区间（开始、结束，均含当天）**；`from` 为空表示「最早」，`to` 为空表示长期有效。同一客户可以有多条，构成一部价格历史。
-  - 主表每行有「价格（元）」和「生效区间（开始 ~ 结束）」两个日期框，结束留空表示长期；只处理改动过的行（`data-init` 保存初始值），未改动的行不会产生重复记录。同一客户+同一开始日期会覆盖该段（`setQuote(product, customer, price, from, to)`）。
-  - 「时间段」按钮（`data-qhist`）打开 `quoteHistoryModal(pid, customer)`：用「生效日期 / 截止日期 / 价格」列出该客户的全部价格时间段；有显式 `to` 用 `to`，没有则用下一段开始前一天（`prevDateKey()`），最后一段显示「长期有效」。下方表单可新增/覆盖一个时间段（新价格 + 开始日期 + 结束日期，开始留空表示「最早」，结束留空表示长期），也可逐条删除。
+- 商品报价单：商品表每行的「报价单」按钮打开 `quoteModal()`，按客户维护该商品价格。数据存 `product.quotes = [{ customer, price, from, to? }]`，**`from` / `to` 是这条价格的生效区间（开始、结束，均含当天）**；`from` 为空表示「最早」，`to` 为空按默认截止 `2030-12-31`（`QUOTE_END_DEFAULT`）处理。同一客户可以有多条，构成一部价格历史。
+  - 主表每行有「价格（元）」和「生效区间（开始 ~ 结束）」两个日期框，**结束日期默认填 `2030-12-31`**，可修改；只处理改动过的行（`data-init` 保存初始价格/开始/结束值），未改动的行不会产生重复记录。同一客户+同一开始日期会覆盖该段（`setQuote(product, customer, price, from, to)`）。
+  - 「时间段」按钮（`data-qhist`）打开 `quoteHistoryModal(pid, customer)`：用「生效日期 / 截止日期 / 价格」列出该客户的全部价格时间段；有显式 `to` 用 `to`，没有则用下一段开始前一天（`prevDateKey()`），最后一段显示 `2030-12-31`。下方表单可新增/覆盖一个时间段（新价格 + 开始日期 + 结束日期，开始留空表示「最早」，结束日期默认 `2030-12-31`、可修改），也可逐条删除。
   - 取消勾选或点「移除」，保存时连同该客户的全部历史一起删除。
-  - 取价函数 `quoteHit(product, customer, dateKey)` / `quotePrice(...)`：在按 `from` 升序的列表里，取满足 `(!from || from <= dateKey) && (!to || dateKey <= to)` 的最后一条；`dateKey` 为空时取最新一条。对账用的日期由 `orderPriceDate(order)` 决定：优先订单自带的下单时间（`order.date`），没有则退回该批次的导入日期。
+  - 取价函数 `quoteHit(product, customer, dateKey)` / `quotePrice(...)`：在按 `from` 升序的列表里，取满足 `(!from || from <= dateKey) && (!to || dateKey <= to)` 的最后一条（`to` 为空按 `2030-12-31`）；`dateKey` 为空时取最新一条。对账用的日期由 `orderPriceDate(order)` 决定：优先订单自带的下单时间（`order.date`），没有则退回该批次的导入日期。
   - 因此**改价只影响生效日之后**：11 月的订单永远算 11 月生效的那条价，12 月起的订单算新价；重新导出旧月份的对账单结果不变。
 - 供应商供价（一件代发价）用同一套机制：`product.costHistory = [{ price, from }]`，`cost` 字段保留为「当前生效价」的镜像。
   - 商品表每行的「供价」按钮打开 `costHistoryModal(pid)`：列出历次供价及生效日期，可新增（填新供价 + 生效日期）或删除。
