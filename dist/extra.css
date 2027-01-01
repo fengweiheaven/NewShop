@@ -312,5 +312,7 @@ body.idle-locked{overflow:hidden}
 .export-date-bar .muted{font-size:12px}
 .export-list .card-header{gap:8px}
 .export-list .card-header h2{flex-shrink:0}
-.recon-group-search{width:96px!important;min-width:0;flex:1;min-height:30px!important;padding:5px 8px!important;font-size:10px!important}
+.recon-group-tools{display:flex;align-items:center;gap:6px;padding:0 18px 12px}
+.recon-group-search{width:auto!important;min-width:0;flex:1;min-height:30px!important;padding:5px 8px!important;font-size:10px!important}
+.recon-group-sort{width:88px;flex-shrink:0;height:30px;border:1px solid var(--line,#d9e3e7);border-radius:6px;background:#fff;font-size:10px;color:#425866;padding:0 4px}
 .quote-check[hidden]{display:none}

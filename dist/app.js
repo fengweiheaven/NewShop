@@ -823,6 +823,7 @@
   }
   let reconGroup = '';
   let reconGroupQuery = '';
+  let reconSort = 'orders';
   let reconScope = 'all';
   let reconMode = 'customer';
   let reconPeriodMode = 'day';
@@ -1028,9 +1029,11 @@
       if (!name || map.has(name)) continue;
       map.set(name, { name, count: 0, amount: 0, noPrice: 0 });
     }
-    const list = [...map.values()].sort((a, b) => b.count - a.count || String(a.name).localeCompare(String(b.name), 'zh-CN'));
     const kind = mode === 'supplier' ? 'supplier' : 'customer';
+    const list = [...map.values()];
     for (const g of list) { const acc = reconAccount(g.name, kind); g.deposit = acc.deposit; g.balance = acc.balance; g.total = acc.total; }
+    const metric = g => reconSort === 'deposit' ? (g.deposit || 0) : reconSort === 'balance' ? (g.balance || 0) : g.count;
+    list.sort((a, b) => metric(b) - metric(a) || b.count - a.count || String(a.name).localeCompare(String(b.name), 'zh-CN'));
     return list;
   }
   const reconMoney = v => v == null ? '' : (Math.round(v * 100) / 100).toFixed(2);
@@ -1088,7 +1091,8 @@
         <div class="recon-field"><span>账户余额</span><strong class="${account.balance < 0 ? 'neg' : 'pos'}">¥${reconMoney(account.balance)}</strong></div>
         ${account.noPrice ? `<div class="recon-hint">${account.noPrice} 条明细缺${isSup ? '供价' : '单价'}，未计入${isSup ? '应付' : '应收'}</div>` : ''}
       </div></section>
-      <div class="export-layout"><aside class="card export-list"><div class="card-header"><h2>${groupLabel} <span class="count">${groups.length}</span></h2><input id="recon-group-search" type="search" class="search-input recon-group-search" value="${esc(reconGroupQuery)}" placeholder="搜索${groupLabel}" autocomplete="off" aria-label="搜索${groupLabel}"></div>
+      <div class="export-layout"><aside class="card export-list"><div class="card-header"><h2>${groupLabel} <span class="count">${groups.length}</span></h2></div>
+        <div class="recon-group-tools"><input id="recon-group-search" type="search" class="search-input recon-group-search" value="${esc(reconGroupQuery)}" placeholder="搜索${groupLabel}" autocomplete="off" aria-label="搜索${groupLabel}"><select id="recon-group-sort" class="recon-group-sort" aria-label="排序方式"><option value="orders" ${reconSort === 'orders' ? 'selected' : ''}>按订单数</option><option value="deposit" ${reconSort === 'deposit' ? 'selected' : ''}>按充值金额</option><option value="balance" ${reconSort === 'balance' ? 'selected' : ''}>按余额</option></select></div>
         <button class="export-group ${pick === '' ? 'active' : ''}" data-recon-group="" ${gq ? 'hidden' : ''}><span class="supplier-avatar">全</span><span><strong>全部${groupLabel}</strong><small>${rows.length} 条明细</small></span>${icon('arrow')}</button>
         ${groups.map(g => `<button class="export-group ${pick === g.name ? 'active' : ''}" data-recon-group="${esc(g.name)}" ${groupVisible(g) ? '' : 'hidden'}><span class="supplier-avatar">${esc(g.name.slice(0, 1))}</span><span><strong>${esc(g.name)}</strong><small>${g.count} 条明细 · ¥${reconMoney(g.amount)}${!isSup && g.deposit ? ` · 余额 ¥${reconMoney(g.balance)}` : ''}</small></span>${icon('arrow')}</button>`).join('')}
         <div class="muted" id="recon-group-empty" style="padding:12px 16px" ${anyGroupVisible ? 'hidden' : ''}>没有匹配的${groupLabel}</div>
@@ -1230,6 +1234,11 @@
       });
       const empty = $('#recon-group-empty');
       if (empty) empty.hidden = shown > 0;
+    });
+    $('#recon-group-sort')?.addEventListener('change', e => {
+      reconSort = String(e.target.value || 'orders');
+      if (!['orders', 'deposit', 'balance'].includes(reconSort)) reconSort = 'orders';
+      render();
     });
     $$('[data-recon-scope]').forEach(b => b.onclick = () => { reconScope = b.dataset.reconScope; render(); });
     $$('[data-recon-period-mode]').forEach(b => b.onclick = () => {
