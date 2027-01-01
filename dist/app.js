@@ -108,8 +108,17 @@
     for(const k of ['paidAt','buyerMessage','freight','paidAmount','postcode','cod','codAmount','productType','erpCode','reconStatus','payStatus','payee','payMethod','supReconStatus','supPayStatus','supPayee','supPayMethod','supPaidAt'])if(o[k]===undefined)o[k]='';}
     if(!Array.isArray(v.recharges)){v.recharges=[];for(const c of v.customers){const n=Number(c.deposit);if(Number.isFinite(n)&&n>0)v.recharges.push({id:uid(),customer:c.name,amount:n,date:String(c.createdAt||new Date().toISOString()).slice(0,10),note:'历史充值',createdAt:new Date().toISOString()});}}
     for(const r of v.recharges){if(!r.kind)r.kind='customer';if(!r.name)r.name=r.customer||'';}
-    // Correct only the known sample-alias constraint from the initial prototype.
-    for(const p of v.products){if(!Array.isArray(p.quotes))p.quotes=[];for(const q of p.quotes){if(q.from===undefined)q.from='';}}
+    // 报价没有生效日期（旧版「最早」）的，换成实际日期：有下一段从它的上一年同一天算起，否则默认 2025-01-01。
+    for(const p of v.products){
+      if(!Array.isArray(p.quotes))p.quotes=[];
+      for(const q of p.quotes){if(q.from===undefined)q.from='';}
+      const qgroups=new Map();
+      for(const q of p.quotes){const k=norm(q.customer);if(!qgroups.has(k))qgroups.set(k,[]);qgroups.get(k).push(q);}
+      for(const list of qgroups.values()){
+        list.sort((a,b)=>String(a.from||'').localeCompare(String(b.from||'')));
+        list.forEach((q,i)=>{if(!q.from)q.from=quoteStartFallback(list,i);});
+      }
+    }
     if(!v.costHistoryMigrated){for(const p of v.products){if(!Array.isArray(p.costHistory))p.costHistory=[];const n=Number(p.cost);if(!p.costHistory.length&&Number.isFinite(n)&&n>0)p.costHistory.push({price:n,from:''});}v.costHistoryMigrated=true;}
     for(const p of v.products)for(const a of p.aliases||[]){const c=OrderSeed.candidates.find(c=>c.productId===p.id&&norm(c.customer)===norm(a.customer)&&norm(c.name)===norm(a.name));if(c&&c.spec&&norm(a.spec)===norm(c.spec))a.spec='';}
   }
@@ -1499,6 +1508,18 @@
     });
   }
   const QUOTE_END_DEFAULT = '2030-12-31';
+  const QUOTE_START_DEFAULT = '2025-01-01';
+  // 旧数据里没有开始日期的报价：「最早」改成实际日期。
+  function quoteStartFallback(list, i) {
+    const next = list[i + 1];
+    const m = next && String(next.from || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (m) {
+      const d = new Date(+m[1] - 1, +m[2] - 1, +m[3]);
+      const p = n => String(n).padStart(2, '0');
+      return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+    }
+    return QUOTE_START_DEFAULT;
+  }
   // 某个客户在某商品上的全部价格记录，按生效日期升序；from 为空表示「最早」。
   function prevDateKey(iso) {
     const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
@@ -1699,17 +1720,17 @@
     const rows = list.length
       ? list.map((q, i) => {
           const next = list[i + 1];
-          const start = q.from ? esc(q.from) : '最早';
+          const startVal = q.from || quoteStartFallback(list, i);
           const end = q.to ? esc(q.to) : (next && next.from ? esc(prevDateKey(next.from)) : esc(QUOTE_END_DEFAULT));
-          return `<tr><td>${start}</td><td>${end}</td><td class="numeric">¥${reconMoney(q.price)}</td><td><button type="button" class="text-link danger" data-del-quote="${esc(String(q.from || ''))}">删除</button></td></tr>`;
+          return `<tr><td><input type="date" class="q-period-start" data-qedit-start="${esc(String(q.from || ''))}" value="${esc(startVal)}" aria-label="生效日期"></td><td>${end}</td><td class="numeric">¥${reconMoney(q.price)}</td><td><button type="button" class="text-link danger" data-del-quote="${esc(String(q.from || ''))}">删除</button></td></tr>`;
         }).join('')
       : '<tr><td colspan="4" class="empty-cell">还没有价格记录</td></tr>';
     openModal(`价格时间段 · ${customerName}`, `
-      <p class="muted">${esc(p.name)} 给「${esc(customerName)}」的价格时间段。对账时按订单日期取当天所在的区间；结束日期默认 2030-12-31，未填结束日期时按下一段开始前一天或 2030-12-31 计算。</p>
+      <p class="muted">${esc(p.name)} 给「${esc(customerName)}」的价格时间段。对账时按订单日期取当天所在的区间；生效日期可直接点选修改，修改后自动保存。结束日期默认 2030-12-31。</p>
       <div class="table-wrap"><table class="data-table"><thead><tr><th>生效日期</th><th>截止日期</th><th>价格</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table></div>
       <div class="form-grid" style="margin-top:14px">
         ${field('新价格（元）', 'qhist-price', '', { type: 'number', hint: '例如 58.00' })}
-        ${field('开始日期', 'qhist-from', stamp(), { type: 'date', hint: '留空表示最早；相同开始日期会覆盖该段' })}
+        ${field('开始日期', 'qhist-from', stamp(), { type: 'date', hint: '选择新价格开始的那一天' })}
         ${field('结束日期', 'qhist-to', QUOTE_END_DEFAULT, { type: 'date', hint: '默认 2030-12-31，可修改' })}
       </div>
       <p class="muted">删除某条后，从该日期起会改用上一条价格；这会影响该日期之后重新生成的对账单，请谨慎。</p>
@@ -1720,13 +1741,30 @@
       const price = Math.round(Number(raw) * 100) / 100;
       if (!Number.isFinite(price) || price < 0) { toast('请输入有效的新价格。', 'warning'); return; }
       const from = String($('[name="qhist-from"]').value || '').trim();
+      if (!from) { toast('请选择开始日期。', 'warning'); return; }
       const to = String($('[name="qhist-to"]').value || '').trim();
-      if (to && from && to < from) { toast('结束日期不能早于开始日期。', 'warning'); return; }
+      if (to && to < from) { toast('结束日期不能早于开始日期。', 'warning'); return; }
       setQuote(p, customerName, price, from, to);
       await save();
-      toast(`已保存：${from || '最早'}${to ? ' ~ ' + to : ' 起'} ¥${reconMoney(price)}。`);
+      toast(`已保存：${from}${to ? ' ~ ' + to : ' 起'} ¥${reconMoney(price)}。`);
       quoteHistoryModal(pid, customerName);
     };
+    $$('[data-qedit-start]').forEach(inp => inp.onchange = async () => {
+      const oldFrom = inp.dataset.qeditStart;
+      const newFrom = String(inp.value || '').trim();
+      if (!newFrom || newFrom === oldFrom) return;
+      const entry = p.quotes.find(q => norm(q.customer) === norm(customerName) && String(q.from || '') === oldFrom);
+      if (!entry) return;
+      if (p.quotes.some(q => q !== entry && norm(q.customer) === norm(customerName) && String(q.from || '') === newFrom)) {
+        toast('该生效日期已有一段价格，请先删除或调整另一段。', 'warning');
+        quoteHistoryModal(pid, customerName);
+        return;
+      }
+      entry.from = newFrom;
+      await save();
+      toast(`生效日期已改为 ${newFrom}。`);
+      quoteHistoryModal(pid, customerName);
+    });
     $$('[data-del-quote]').forEach(b => b.onclick = async () => {
       const from = b.dataset.delQuote;
       p.quotes = p.quotes.filter(q => !(norm(q.customer) === norm(customerName) && String(q.from || '') === from));
