@@ -1513,15 +1513,17 @@
       .filter(q => norm(q.customer) === norm(customerName))
       .sort((a, b) => String(a.from || '').localeCompare(String(b.from || '')));
   }
-  // 取在 dateKey 当天生效的那条价格；dateKey 为空时取最新一条。
+  // 取在 dateKey 当天生效的那条价格；dateKey 为空时取最新一条。带 to 的条目只在区间内生效。
   function quoteHit(product, customerName, dateKey) {
     const list = quoteEntries(product, customerName);
     if (!list.length) return null;
     const day = String(dateKey || '');
+    if (!day) return list[list.length - 1] || null;
     let hit = null;
     for (const q of list) {
       const from = String(q.from || '');
-      if (!day || !from || from <= day) hit = q;
+      const to = String(q.to || '');
+      if ((!from || from <= day) && (!to || day <= to)) hit = q;
     }
     return hit || null;
   }
@@ -1531,13 +1533,20 @@
     const n = Number(hit.price);
     return Number.isFinite(n) ? n : null;
   }
-  // 写入一条价格：同客户 + 同生效日视为覆盖，不会产生重复行。
-  function setQuote(product, customerName, price, from) {
+  // 写入一条价格：同客户 + 同开始日期视为覆盖；to 为空表示长期有效。
+  function setQuote(product, customerName, price, from, to) {
     if (!Array.isArray(product.quotes)) product.quotes = [];
     const day = String(from || '');
+    const end = String(to || '');
     const hit = product.quotes.find(q => norm(q.customer) === norm(customerName) && String(q.from || '') === day);
-    if (hit) hit.price = price;
-    else product.quotes.push({ customer: customerName, price, from: day });
+    if (hit) {
+      hit.price = price;
+      if (end) hit.to = end; else delete hit.to;
+    } else {
+      const entry = { customer: customerName, price, from: day };
+      if (end) entry.to = end;
+      product.quotes.push(entry);
+    }
     product.quotesInit = true;
   }
   // 供应商供价（一件代发价）同样按生效日期留档：product.costHistory = [{ price, from }]
@@ -1595,12 +1604,13 @@
       const shown = price == null
         ? '<span class="muted">未定价</span>'
         : `¥${reconMoney(price)}${from ? `<small class="muted"> 自 ${esc(from)}</small>` : ''}${entryCount > 1 ? `<small class="muted"> · ${entryCount} 段价格</small>` : ''}`;
-      return `<tr data-qrow="${esc(name)}"><td>${esc(name)}</td><td class="numeric">${shown}</td><td><input type="number" min="0" step="0.01" data-qprice value="${esc(price == null ? '' : price)}" aria-label="${esc(name)} 价格"></td><td><input type="date" data-qfrom value="${today}" aria-label="${esc(name)} 生效日期"></td><td><button type="button" class="text-link" data-qhist>时间段</button> <button type="button" class="text-link danger" data-qdel>移除</button></td></tr>`;
+      const init = JSON.stringify({ price: price == null ? '' : price, from: today, to: '' });
+      return `<tr data-qrow="${esc(name)}" data-init="${esc(init)}"><td>${esc(name)}</td><td class="numeric">${shown}</td><td><input type="number" min="0" step="0.01" data-qprice value="${esc(price == null ? '' : price)}" aria-label="${esc(name)} 价格"></td><td><input type="date" data-qfrom value="${today}" aria-label="${esc(name)} 开始日期"> <span class="muted">~</span> <input type="date" data-qto value="" aria-label="${esc(name)} 结束日期"></td><td><button type="button" class="text-link" data-qhist>时间段</button> <button type="button" class="text-link danger" data-qdel>移除</button></td></tr>`;
     };
     openModal(`报价单 · ${p.name}`, `
-      <p class="muted">勾选客户、填写价格。改价时把「生效日期」填成新价开始的那天（例如 2026-12-01）：该日期之前的对账单仍按旧价，之后按新价，旧价会保留。要给同一个客户设置多段不同时间段的价格，点该行的「时间段」添加/查看。</p>
+      <p class="muted">勾选客户、填写价格并选择生效区间（开始 ~ 结束；结束留空表示长期有效）。保存后按订单日期取区间内的价格；要给同一个客户设置多段不同时间段的价格，点该行的「时间段」添加/查看。</p>
       ${custs.length ? `<div class="quote-filter"><input id="q-filter" type="search" placeholder="输入客户名快速筛选，例如 广州" autocomplete="off"><span class="muted" id="q-filter-count">共 ${custs.length} 个客户</span></div><div class="quote-checks">${custs.map(n => `<label class="quote-check"><input type="checkbox" data-qpick="${esc(n)}" ${hasQuote(n) ? 'checked' : ''}><span>${esc(n)}</span></label>`).join('')}</div>` : '<div class="alert info">客户库还没有客户，请先到客户库新增。</div>'}
-      <div class="table-wrap" style="margin-top:12px"><table class="data-table quote-table"><thead><tr><th>客户</th><th>当前生效价</th><th>价格（元）</th><th>生效日期</th><th>操作</th></tr></thead><tbody id="q-body">
+      <div class="table-wrap" style="margin-top:12px"><table class="data-table quote-table"><thead><tr><th>客户</th><th>当前生效价</th><th>价格（元）</th><th>生效区间（开始 ~ 结束）</th><th>操作</th></tr></thead><tbody id="q-body">
         ${custs.filter(hasQuote).map(n => rowHtml(n)).join('')}
       </tbody></table></div>
       <p class="muted" id="q-empty" style="margin-top:10px;${custs.some(hasQuote) ? 'display:none' : ''}">上面勾选客户后，这里会列出报价行。</p>
@@ -1661,19 +1671,23 @@
         const price = Math.round(Number(raw) * 100) / 100;
         if (!Number.isFinite(price) || price < 0) { bad++; return; }
         const from = String(tr.querySelector('[data-qfrom]').value || '').trim() || today;
-        const already = quotePrice(p, name, from);
-        if (already != null && Math.abs(already - price) < 0.005) return;
+        const to = String(tr.querySelector('[data-qto]').value || '').trim();
+        let init = {};
+        try { init = JSON.parse(tr.dataset.init || '{}'); } catch (_) { init = {}; }
+        const initPrice = String(init.price == null ? '' : init.price);
+        if (raw === initPrice && from === String(init.from || '') && to === String(init.to || '')) return;
+        if (to && to < from) { bad++; return; }
         const had = quoteEntries(p, name).length > 0;
-        setQuote(p, name, price, from);
+        setQuote(p, name, price, from, to);
         had ? changed++ : added++;
       });
       // 取消勾选 / 移除的客户：连同历史一起删掉
       p.quotes = p.quotes.filter(q => keep.has(norm(q.customer)));
       await save(); closeModal(); render();
       const parts = [];
-      if (added) parts.push(`新增 ${added} 个客户价`);
-      if (changed) parts.push(`记录 ${changed} 条调价`);
-      if (bad) parts.push(`${bad} 个价格无效已忽略`);
+      if (added) parts.push(`新增 ${added} 个价格段`);
+      if (changed) parts.push(`更新 ${changed} 段价格`);
+      if (bad) parts.push(`${bad} 个区间/价格无效已忽略`);
       toast(parts.length ? `已保存：${parts.join('，')}。` : '没有需要保存的价格变化。');
     };
   }
@@ -1685,16 +1699,17 @@
       ? list.map((q, i) => {
           const next = list[i + 1];
           const start = q.from ? esc(q.from) : '最早';
-          const end = next && next.from ? esc(prevDateKey(next.from)) : '长期有效';
+          const end = q.to ? esc(q.to) : (next && next.from ? esc(prevDateKey(next.from)) : '长期有效');
           return `<tr><td>${start}</td><td>${end}</td><td class="numeric">¥${reconMoney(q.price)}</td><td><button type="button" class="text-link danger" data-del-quote="${esc(String(q.from || ''))}">删除</button></td></tr>`;
         }).join('')
       : '<tr><td colspan="4" class="empty-cell">还没有价格记录</td></tr>';
     openModal(`价格时间段 · ${customerName}`, `
-      <p class="muted">${esc(p.name)} 给「${esc(customerName)}」的价格时间段。对账时按订单日期取当天生效的那一段；新增一条就是设置一个新时间段，下一段的开始日会自动成为上一段的截止日。</p>
+      <p class="muted">${esc(p.name)} 给「${esc(customerName)}」的价格时间段。对账时按订单日期取当天所在的区间；结束日期留空时，按下一段的开始日前一天为止，没有下一段则长期有效。</p>
       <div class="table-wrap"><table class="data-table"><thead><tr><th>生效日期</th><th>截止日期</th><th>价格</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table></div>
       <div class="form-grid" style="margin-top:14px">
         ${field('新价格（元）', 'qhist-price', '', { type: 'number', hint: '例如 58.00' })}
-        ${field('生效日期', 'qhist-from', stamp(), { type: 'date', hint: '从这一天起按新价；相同日期会覆盖该条' })}
+        ${field('开始日期', 'qhist-from', stamp(), { type: 'date', hint: '留空表示最早；相同开始日期会覆盖该段' })}
+        ${field('结束日期', 'qhist-to', '', { type: 'date', hint: '留空表示长期有效' })}
       </div>
       <p class="muted">删除某条后，从该日期起会改用上一条价格；这会影响该日期之后重新生成的对账单，请谨慎。</p>
     `, `<button class="btn secondary" id="q-hist-back">返回报价单</button><button class="btn secondary" data-cancel>关闭</button><button class="btn" id="q-hist-add">保存这个时间段</button>`, true);
@@ -1704,9 +1719,11 @@
       const price = Math.round(Number(raw) * 100) / 100;
       if (!Number.isFinite(price) || price < 0) { toast('请输入有效的新价格。', 'warning'); return; }
       const from = String($('[name="qhist-from"]').value || '').trim();
-      setQuote(p, customerName, price, from);
+      const to = String($('[name="qhist-to"]').value || '').trim();
+      if (to && from && to < from) { toast('结束日期不能早于开始日期。', 'warning'); return; }
+      setQuote(p, customerName, price, from, to);
       await save();
-      toast(`已保存：${from || '最早'} 起 ¥${reconMoney(price)}。`);
+      toast(`已保存：${from || '最早'}${to ? ' ~ ' + to : ' 起'} ¥${reconMoney(price)}。`);
       quoteHistoryModal(pid, customerName);
     };
     $$('[data-del-quote]').forEach(b => b.onclick = async () => {
